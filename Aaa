@@ -1,0 +1,114 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.graph_objects as go
+import plotly.express as px
+from plotly.subplots import make_subplots
+
+st.set_page_config(page_title="日本輸入エネルギー危機シミュレーター", layout="wide")
+
+# 2023年実データ（単位: TWh, GW, 百万トン）
+ENERGY_DATA = {
+    '総消費': 4500,  # TWh相当
+    '火力': {'割合': 0.70, '輸入依存': 0.95},  # 輸入95%
+    '原子力': {'割合': 0.08, '輸入依存': 0.10},  # ウラン輸入
+    '再生可能': {'割合': 0.22, '輸入依存': 0.05},  # 太陽光パネル等一部輸入
+    '人口': 125000000,
+    'GDP': 550000  # 兆円
+}
+
+def simulate_crisis(import_ratio=0):
+    """輸入エネルギー遮断シミュレーション"""
+    results = {}
+    
+    # 発電能力低下
+    fire_power_loss = ENERGY_DATA['火力']['割合'] * ENERGY_DATA['火力']['輸入依存'] * import_ratio
+    nuclear_loss = ENERGY_DATA['原子力']['割合'] * ENERGY_DATA['原子力']['輸入依存'] * import_ratio
+    renewable_loss = ENERGY_DATA['再生可能']['割合'] * ENERGY_DATA['再生可能']['輸入依存'] * import_ratio
+    
+    remaining_power = 1 - (fire_power_loss + nuclear_loss + renewable_loss)
+    
+    results['残存電力'] = remaining_power * 100
+    results['電力不足'] = (1 - remaining_power) * 100
+    
+    # 経済影響（電力1%低下→GDP0.5%低下 経験則）
+    gdp_loss = results['電力不足'] * 0.5
+    results['GDP損失'] = gdp_loss
+    results['GDP残存'] = 100 - gdp_loss
+    
+    # 家庭影響
+    households = ENERGY_DATA['人口'] * 0.6  # 世帯数
+    power_per_house = 5  # kWh/日
+    shortage_hours = max(0, (1 - remaining_power) * 24)
+    results['停電時間'] = shortage_hours
+    results['影響世帯'] = households * (shortage_hours / 24)
+    
+    # 産業停止
+    industry_stop = min(100, results['電力不足'] * 2)
+    results['産業停止率'] = industry_stop
+    
+    return results
+
+# メインUI
+st.title("🇯🇵 日本輸入エネルギー危機シミュレーター")
+st.markdown("---")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    st.header("シミュレーション設定")
+    import_ratio = st.slider("輸入遮断率 (%)", 0, 100, 50)
+    scenario = st.selectbox("シナリオ", 
+                           ["標準", "中東封鎖(石油100%)", "全面輸入停止", "再生エネ増強"])
+    
+    if scenario == "中東封鎖(石油100%)":
+        import_ratio = 100
+    elif scenario == "全面輸入停止":
+        import_ratio = 100
+    elif scenario == "再生エネ増強":
+        import_ratio = 50  # 再生エネ輸入減
+
+with col2:
+    if st.button("🚨 危機シミュレーション実行", type="primary"):
+        results = simulate_crisis(import_ratio / 100)
+        
+        st.metric("残存電力供給", f"{results['残存電力']:.1f}%", f"{results['残存電力']-100:.1f}pt")
+        st.metric("GDP損失", f"{results['GDP損失']:.1f}%", f"-{results['GDP損失']:.1f}兆円")
+        st.metric("1日平均停電時間", f"{results['停電時間']:.1f}時間")
+        st.metric("影響世帯数", f"{results['影響世帯']/10000:.0f}万世帯")
+        st.metric("産業停止率", f"{results['産業停止率']:.1f}%")
+
+# グラフ表示
+st.header("影響詳細グラフ")
+fig = make_subplots(rows=2, cols=2, 
+                    subplot_titles=('電力供給構成変化', '経済影響', '時間別電力逼迫', '地域別影響'),
+                    specs=[[{"type": "pie"}, {"type": "bar"}],
+                           [{"type": "scatter"}, {"type": "bar"}]])
+
+# 1. 電力構成変化
+labels = ['火力(残存)', '原子力', '再生可能', '不足分']
+values = [ENERGY_DATA['火力']['割合']*(1-ENERGY_DATA['火力']['輸入依存']*import_ratio/100),
+          ENERGY_DATA['原子力']['割合'],
+          ENERGY_DATA['再生可能']['割合'],
+          max(0, 1 - ENERGY_DATA['火力']['割合']*(1-ENERGY_DATA['火力']['輸入依存']*import_ratio/100) 
+                   - ENERGY_DATA['原子力']['割合'] - ENERGY_DATA['再生可能']['割合'])]
+fig.add_trace(go.Pie(labels=labels, values=values, name=""), row=1, col=1)
+
+# 2. 経済影響
+fig.add_trace(go.Bar(x=['電力', 'GDP', '産業'], y=[results['電力不足'], results['GDP損失'], results['産業停止率']], name="損失率"), row=1, col=2)
+
+st.plotly_chart(fig, use_container_width=True)
+
+# 対策提案
+st.header("💡 危機回避策")
+measures = {
+    "原子力再稼働": "+15%電力",
+    "再生エネ倍増": "+10%電力", 
+    "省エネ徹底": "+5%電力節約",
+    "蓄電池導入": "ピークカット20%",
+    "需要抑制": "20%消費減"
+}
+for measure, effect in measures.items():
+    st.success(f"✅ {measure}: {effect}")
+
+st.info("**実データ出典**: 資源エネルギー庁2023年報告 / OCCTO需給データ")
